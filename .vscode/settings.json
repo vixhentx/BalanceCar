@@ -1,0 +1,36 @@
+{
+    "stm32-for-vscode.openOCDPath": "C:\\OpenOCD\\bin\\openocd.EXE",
+    "stm32-for-vscode.makePath": "C:\\GnuWin32\\bin\\make.EXE",
+    "stm32-for-vscode.armToolchainPath": "C:\\gcc-arm\\bin",
+    "files.associations": {
+        "motor.h": "c",
+        "main.h": "c",
+        "mpu6050.h": "c",
+        "rgb5050.h": "c",
+        "math.h": "c",
+        "math_helper.h": "c",
+        "rotate.h": "c",
+        "angle.h": "c",
+        "inv_mpu.h": "c",
+        "string": "c",
+        "bitset": "c",
+        "string_view": "c",
+        "random": "c",
+        "dmp_port.h": "c",
+        "cmsis_os.h": "c",
+        "statusled.h": "c"
+    },
+    "cmake.cmakePath": "cube-cmake",
+    "cmake.configureArgs": [
+        "-DCMAKE_COMMAND=cube-cmake"
+    ],
+    "cmake.preferredGenerators": [
+        "Ninja"
+    ],
+    "stm32cube-ide-clangd.path": "cube",
+    "stm32cube-ide-clangd.arguments": [
+        "starm-clangd",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/st-arm-clang/19.1.6+st.10/bin/starm-clang",
+        "--query-driver=${env:CUBE_BUNDLE_PATH}/st-arm-clang/19.1.6+st.10/bin/starm-clang++"
+    ]
+}
