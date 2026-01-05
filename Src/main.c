@@ -237,6 +237,40 @@ static void MX_I2C2_Init(void)
 {
 
   /* USER CODE BEGIN I2C2_Init 0 */
+  // I2C总线恢复 - 在硬件I2C初始化前清除总线BUSY状态
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+  // 使能GPIO时钟
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  // 配置SCL为GPIO输出模式
+  GPIO_InitStruct.Pin = MPU6050_SCL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_OD;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(MPU6050_SCL_GPIO_Port, &GPIO_InitStruct);
+
+  // 配置SDA为GPIO输入模式以检测总线状态
+  GPIO_InitStruct.Pin = MPU6050_SDA_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(MPU6050_SDA_GPIO_Port, &GPIO_InitStruct);
+
+  // 发送9个时钟脉冲来释放I2C总线
+  for(int i = 0; i < 9; i++)
+  {
+    HAL_GPIO_WritePin(MPU6050_SCL_GPIO_Port, MPU6050_SCL_Pin, GPIO_PIN_RESET);
+    HAL_Delay(1);
+    HAL_GPIO_WritePin(MPU6050_SCL_GPIO_Port, MPU6050_SCL_Pin, GPIO_PIN_SET);
+    HAL_Delay(1);
+  }
+
+  // 检查SDA是否释放为高电平
+  if(HAL_GPIO_ReadPin(MPU6050_SDA_GPIO_Port, MPU6050_SDA_Pin) == GPIO_PIN_RESET)
+  {
+    // SDA仍为低电平，总线可能仍然被占用
+    // 可以在这里添加错误处理
+  }
 
   /* USER CODE END I2C2_Init 0 */
 
@@ -633,7 +667,7 @@ void StartDefaultTask(void const * argument)
 }
 
 /* USER CODE BEGIN Header_StartGetMotorRPM */
-float roll, pitch, yaw, lvolt, rvolt, speed, accel;
+float roll, pitch, yaw, lvolt, rvolt, speed, accel, gyro;
 uint32_t lspeed,rspeed;
 /**
  * @brief Function implementing the getMotorRPM thread.
@@ -644,48 +678,17 @@ uint32_t lspeed,rspeed;
 void StartGetMotorRPM(void const * argument)
 {
   /* USER CODE BEGIN StartGetMotorRPM */
-	
-  
-	
-  
-  float mult=1.0f ;
-  PID_TypeDef angle_ctrl;
+  float mult=0.6f ;
+  PID angle_ctrl;
   angle_ctrl.init_arg.Pmax=10000.0f;
   angle_ctrl.init_arg.Imax=10000.0f;
   angle_ctrl.init_arg.Dmax=10000.0f;
   angle_ctrl.init_arg.Umax=10000.0f;
-  angle_ctrl.init_arg.kp=-600.0f*mult;
+  angle_ctrl.init_arg.kp=-550.0f*mult;
   angle_ctrl.init_arg.ki=0.0f;
-  angle_ctrl.init_arg.kd=-0.0f*mult;
+  angle_ctrl.init_arg.kd=-35.0f*mult;
   angle_ctrl.init_arg.set_value=0;
   PID_Init(&angle_ctrl,0);
-
-
-/*
-  
-  PID_TypeDef lvolt_ctrl;
-  lvolt_ctrl.init_arg.Pmax=50.0f;
-  lvolt_ctrl.init_arg.Imax=50.0f;
-  lvolt_ctrl.init_arg.Dmax=50.0f;
-  lvolt_ctrl.init_arg.Umax=50.0f;
-  lvolt_ctrl.init_arg.kp=-333.0f;
-  lvolt_ctrl.init_arg.ki=-0.0f;
-  lvolt_ctrl.init_arg.kd=-0.0f;
-  lvolt_ctrl.init_arg.set_value=30.0f;
-  PID_Init(&lvolt_ctrl,0);
-
-  PID_TypeDef rvolt_ctrl;
-  rvolt_ctrl.init_arg.Pmax=50.0f;
-  rvolt_ctrl.init_arg.Imax=50.0f;
-  rvolt_ctrl.init_arg.Dmax=50.0f;
-  rvolt_ctrl.init_arg.Umax=50.0f;
-  rvolt_ctrl.init_arg.kp=-0.0f;
-  rvolt_ctrl.init_arg.ki=-0.0f;
-  rvolt_ctrl.init_arg.kd=-0.0f;
-  rvolt_ctrl.init_arg.set_value=0.0f;
-  PID_Init(&rvolt_ctrl,0);
-  
-  */
 
   Motor_Init();
 
@@ -702,13 +705,13 @@ void StartGetMotorRPM(void const * argument)
   for (;;)
   {
 	
-    MPU6050_DMP_GetStage(&pitch, &roll, &yaw, &accel);
+    MPU6050_DMP_GetStage(&pitch, &roll, &yaw, &gyro);
 	lspeed=Motor_L_GetSpeed();
 	rspeed=Motor_R_GetSpeed();
 	  
 	
 	
-    speed=PID_Calc_Normal(&angle_ctrl,pitch);
+    speed=PID_Calc_ExternalDerivative(&angle_ctrl,pitch,gyro);
     Motor_SetVoltage_L(speed);
     Motor_SetVoltage_R(speed);
 	

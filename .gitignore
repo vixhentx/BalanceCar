@@ -6,3 +6,4 @@ Middlewares
 
 startup_stm32*.s
 STM32*_FLASH.ld
+CLAUDE.md

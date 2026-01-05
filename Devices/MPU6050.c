@@ -131,9 +131,10 @@ int MPU6050_DMP_init(void)
     {
         return ERROR_SET_ORIENTATION;
     }
-    //设置DMP功能
+    //设置DMP功能 - 添加SEND_RAW_GYRO以输出陀螺仪数据到FIFO
     ret = dmp_enable_feature(DMP_FEATURE_6X_LP_QUAT |
-            DMP_FEATURE_ANDROID_ORIENT | DMP_FEATURE_GYRO_CAL);
+            DMP_FEATURE_ANDROID_ORIENT | DMP_FEATURE_GYRO_CAL |
+            DMP_FEATURE_SEND_RAW_GYRO);
     if(ret != 0)
     {
         return ERROR_ENABLE_FEATURE;
@@ -160,32 +161,39 @@ int MPU6050_DMP_init(void)
     return 0;
 }
 
-int MPU6050_DMP_GetStage(float *pitch, float *roll, float *yaw, float *acc)
+// volatile short GYRO[3];
+#define ALPHA 0.3
+float last_gyr;
+int MPU6050_DMP_GetStage(float *pitch, float *roll, float *yaw, float *gyr)
 {
     float q0 = 1.0f, q1 = 0.0f, q2 = 0.0f, q3 = 0.0f;
-    short gyro[3];
-    short accel[3];
-    long quat[4];
     unsigned long timestamp;
     short sensors;
     unsigned char more;
-    if(dmp_read_fifo(gyro, accel, quat, &timestamp, &sensors, &more))
+    short MPU6050_gyro[3];
+    short MPU6050_accel[3];
+    long MPU6050_quat[4];
+    float cur_gyr;
+    if(dmp_read_fifo(MPU6050_gyro, MPU6050_accel, MPU6050_quat, &timestamp, &sensors, &more))
     {
         return -1;
     }
 
     if(sensors & INV_WXYZ_QUAT)
     {
-        q0 = quat[0] / Q30;
-        q1 = quat[1] / Q30;
-        q2 = quat[2] / Q30;
-        q3 = quat[3] / Q30;
+        q0 = MPU6050_quat[0] / Q30;
+        q1 = MPU6050_quat[1] / Q30;
+        q2 = MPU6050_quat[2] / Q30;
+        q3 = MPU6050_quat[3] / Q30;
 
         *pitch = asin(-2 * q1 * q3 + 2 * q0 * q2) * 57.3; // pitch
         *roll = atan2(2 * q2 * q3 + 2 * q0 * q1, -2 * q1 * q1 - 2 * q2 * q2 + 1) * 57.3; // roll
         *yaw = atan2(2 * (q0 * q3 + q1 * q2), q0 * q0 + q1 * q1 - q2 * q2 - q3 * q3) * 57.3; // yaw
 		
-		*acc=accel[0]/Q30;
+        //一阶低通
+		cur_gyr=MPU6050_gyro[1]/16.4f;
+        *gyr = ALPHA * last_gyr + ( 1 - ALPHA) * cur_gyr;
+        last_gyr = *gyr;
     }
 
     return 0;

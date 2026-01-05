@@ -16,6 +16,6 @@
 #define Q30  1073741824.0f
 
 int MPU6050_DMP_init(void);
-int MPU6050_DMP_GetStage(float *pitch, float *roll, float *yaw, float *acc);
+int MPU6050_DMP_GetStage(float *pitch, float *roll, float *yaw, float *gyr);
 
 #endif // _MPU6050_H
