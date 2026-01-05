@@ -55,8 +55,8 @@ TIM_HandleTypeDef htim9;
 TIM_HandleTypeDef htim13;
 TIM_HandleTypeDef htim14;
 
-osThreadId defaultTaskHandle;
-osThreadId getMotorRPMHandle;
+osThreadId verticalControlHandle;
+osThreadId speedControlHandle;
 /* USER CODE BEGIN PV */
 
 /* USER CODE END PV */
@@ -72,8 +72,8 @@ static void MX_TIM2_Init(void);
 static void MX_TIM8_Init(void);
 static void MX_TIM9_Init(void);
 static void MX_I2C2_Init(void);
-void StartDefaultTask(void const * argument);
-void StartGetMotorRPM(void const * argument);
+void StartVerticalControl(void const * argument);
+void StartSpeedControl(void const * argument);
 
 /* USER CODE BEGIN PFP */
 
@@ -150,13 +150,13 @@ int main(void)
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* definition and creation of defaultTask */
-  osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 128);
-  defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
+  /* definition and creation of verticalControl */
+  osThreadDef(verticalControl, StartVerticalControl, osPriorityNormal, 0, 512);
+  verticalControlHandle = osThreadCreate(osThread(verticalControl), NULL);
 
-  /* definition and creation of getMotorRPM */
-  osThreadDef(getMotorRPM, StartGetMotorRPM, osPriorityAboveNormal, 0, 512);
-  getMotorRPMHandle = osThreadCreate(osThread(getMotorRPM), NULL);
+  /* definition and creation of speedControl */
+  osThreadDef(speedControl, StartSpeedControl, osPriorityAboveNormal, 0, 512);
+  speedControlHandle = osThreadCreate(osThread(speedControl), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -648,79 +648,130 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE END 4 */
 
-/* USER CODE BEGIN Header_StartDefaultTask */
+/* USER CODE BEGIN Header_StartVerticalControl */
+float pitch,yaw,roll,gyro;
+float motor_volt;
+PID angle_pid;
+
+// 速度环相关变量
+PID speed_pid;
+volatile float target_angle_offset = 0.0f;  // 速度环输出的角度偏移量（机械中值补偿）
+volatile float current_speed = 0.0f;         // 当前速度（编码器反馈）
+
 /**
- * @brief  Function implementing the defaultTask thread.
- * @param  argument: Not used
- * @retval None
- */
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void const * argument)
+  * @brief  Function implementing the verticalControl thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+/* USER CODE END Header_StartVerticalControl */
+void StartVerticalControl(void const * argument)
 {
   /* USER CODE BEGIN 5 */
-  /* Infinite loop */
-  for (;;)
-  {
-    osDelay(1);
-  }
-  /* USER CODE END 5 */
-}
-
-/* USER CODE BEGIN Header_StartGetMotorRPM */
-float roll, pitch, yaw, lvolt, rvolt, speed, accel, gyro;
-uint32_t lspeed,rspeed;
-/**
- * @brief Function implementing the getMotorRPM thread.
- * @param argument: Not used
- * @retval None
- */
-/* USER CODE END Header_StartGetMotorRPM */
-void StartGetMotorRPM(void const * argument)
-{
-  /* USER CODE BEGIN StartGetMotorRPM */
   float mult=0.6f ;
-  PID angle_ctrl;
-  angle_ctrl.init_arg.Pmax=10000.0f;
-  angle_ctrl.init_arg.Imax=10000.0f;
-  angle_ctrl.init_arg.Dmax=10000.0f;
-  angle_ctrl.init_arg.Umax=10000.0f;
-  angle_ctrl.init_arg.kp=-550.0f*mult;
-  angle_ctrl.init_arg.ki=0.0f;
-  angle_ctrl.init_arg.kd=-35.0f*mult;
-  angle_ctrl.init_arg.set_value=0;
-  PID_Init(&angle_ctrl,0);
+  angle_pid.init_arg.Pmax=10000.0f;
+  angle_pid.init_arg.Imax=10000.0f;
+  angle_pid.init_arg.Dmax=10000.0f;
+  angle_pid.init_arg.Umax=10000.0f;
+  angle_pid.init_arg.kp=-550.0f*mult;
+  angle_pid.init_arg.ki=0.0f;
+  angle_pid.init_arg.kd=-35.0f*mult;
+  angle_pid.init_arg.set_value=0;
+  PID_Init(&angle_pid,0);
 
   Motor_Init();
 
   if(MPU6050_DMP_init()==0)
   {
-	StatusLED_ON();
-	HAL_Delay(100);
-	StatusLED_OFF();
-	HAL_Delay(100);
-	StatusLED_ON();
+    StatusLED_ON();
+    HAL_Delay(100);
+    StatusLED_OFF();
+    HAL_Delay(100);
+    StatusLED_ON();
   }
 
   /* Infinite loop */
   for (;;)
   {
-	
+
     MPU6050_DMP_GetStage(&pitch, &roll, &yaw, &gyro);
-	lspeed=Motor_L_GetSpeed();
-	rspeed=Motor_R_GetSpeed();
-	  
-	
-	
-    speed=PID_Calc_ExternalDerivative(&angle_ctrl,pitch,gyro);
-    Motor_SetVoltage_L(speed);
-    Motor_SetVoltage_R(speed);
-	
-	
-	
+
+    // 更新直立环目标角度 = 基准角度(0) + 速度环输出的偏移量
+    angle_pid.init_arg.set_value = target_angle_offset;
+
+    motor_volt=PID_Calc_ExternalDerivative(&angle_pid,pitch,gyro);
+
+    // 电机输出死区：小输出直接归零，避免零点抖动（咔咔声）
+    const float MOTOR_DEADZONE = 150.0f;  // 死区阈值
+    if (motor_volt > -MOTOR_DEADZONE && motor_volt < MOTOR_DEADZONE) {
+      motor_volt = 0;
+    }
+
+    Motor_SetVoltage_L(motor_volt);
+    Motor_SetVoltage_R(motor_volt);
 
     osDelay(5);
   }
-  /* USER CODE END StartGetMotorRPM */
+  /* USER CODE END 5 */
+}
+
+/* USER CODE BEGIN Header_StartSpeedControl */
+/**
+* @brief Function implementing the speedControl thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartSpeedControl */
+void StartSpeedControl(void const * argument)
+{
+  /* USER CODE BEGIN StartSpeedControl */
+
+  // 初始化速度环PID参数
+  speed_pid.init_arg.Pmax = 10.0f;      // P项最大值（角度偏移限制）
+  speed_pid.init_arg.Imax = 8.0f;       // I项最大值（机械中值补偿限制）
+  speed_pid.init_arg.Dmax = 3.0f;       // D项最大值
+  speed_pid.init_arg.Umax = 12.0f;      // 总输出最大值（角度偏移±12度）
+
+  // 速度环PID系数（已优化参数）
+  speed_pid.init_arg.kp = 0.08f;        // 比例系数：速度误差 → 角度偏移
+  speed_pid.init_arg.ki = 0.015f;       // 积分系数：用于机械中值自动补偿（加大以加快收敛）
+  speed_pid.init_arg.kd = 0.015f;       // 微分系数：抑制速度振荡
+  speed_pid.init_arg.set_value = 0.0f;  // 目标速度（0 = 静止）
+
+  PID_Init(&speed_pid, 0);
+
+  int32_t speed_L, speed_R;
+  float speed_filtered = 0.0f;          // 速度低通滤波
+  const float SPEED_DEADZONE = 2.0f;    // 速度死区（±2以内认为是静止）
+  const float FILTER_ALPHA = 0.3f;      // 低通滤波系数（0.3 = 较强滤波）
+
+  /* Infinite loop */
+  for(;;)
+  {
+    // 读取左右电机编码器速度
+    speed_L = Motor_L_GetSpeed();
+    speed_R = Motor_R_GetSpeed();
+
+    // 计算平均速度（正值=前进，负值=后退）
+    float speed_raw = (float)(speed_L + speed_R) / 2.0f;
+
+    // 低通滤波减少噪声
+    speed_filtered = FILTER_ALPHA * speed_raw + (1.0f - FILTER_ALPHA) * speed_filtered;
+
+    // 应用速度死区：小速度当作0处理，避免零点附近抖动
+    if (speed_filtered > -SPEED_DEADZONE && speed_filtered < SPEED_DEADZONE) {
+      current_speed = 0.0f;
+    } else {
+      current_speed = speed_filtered;
+    }
+
+    // 速度环PID计算，输出目标角度偏移量
+    // 积分项会自动累积机械中值补偿量
+    target_angle_offset = PID_Calc_Normal(&speed_pid, current_speed);
+
+    // 速度环更新频率：20Hz（每50ms）
+    osDelay(50);
+  }
+  /* USER CODE END StartSpeedControl */
 }
 
 /**
